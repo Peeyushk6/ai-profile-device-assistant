@@ -74,3 +74,29 @@ Nest is [MIT licensed](LICENSE).
 
 npx nest generate module health
 npx nest generate controller health
+
+docker postgres setup
+docker compose logs postgres
+real time: docker compose logs -f postgres
+
+Connect to PostgreSQL from inside the container
+docker compose exec postgres psql -U app_user -d ai_assistant
+
+Command Effect
+docker compose stop Stops containers; data remains
+docker compose start Starts stopped containers
+docker compose down Removes containers and network; data volume remains
+docker compose up -d Starts or recreates services
+docker compose down -v Removes the volume and database data
+
+4. Why are we enabling it now?
+   We don't need vector search today. We are preparing the database for our future AI architecture.
+   Component Purpose
+   PostgreSQL Store application data
+   pgvector Store and search embeddings
+   Embedding model Convert text into numerical vectors
+   RAG Retrieve relevant information before generating an answer
+   LLM Generate the final response
+
+http://localhost:3000/auth/google/callback
+http://localhost:3000/auth/google
