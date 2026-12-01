@@ -6,9 +6,10 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   const config = new DocumentBuilder()
-    .setTitle('AI Profile Device Assistant API')
-    .setDescription('API documentation for AI Profile Device Assistant')
+    .setTitle('AI Profile & Device Assistant')
+    .setDescription('AI-powered profile and device support backend')
     .setVersion('1.0')
+    .addBearerAuth()
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

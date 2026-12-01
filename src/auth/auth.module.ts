@@ -11,12 +11,14 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { User } from '../users/entities/user.entity';
 import { GoogleStrategy } from './strategies/google/GoogleStrategy';
+import { AuthSession } from './entities/auth-session.entity';
+import { RefreshToken } from './entities/refresh-token.entity';
 
 @Module({
   imports: [
     PassportModule,
 
-    TypeOrmModule.forFeature([User]),
+    TypeOrmModule.forFeature([User, AuthSession, RefreshToken]),
 
     JwtModule.registerAsync({
       imports: [ConfigModule],

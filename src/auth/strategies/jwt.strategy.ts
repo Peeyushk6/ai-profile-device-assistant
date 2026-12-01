@@ -19,9 +19,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   }
 
   //The validate() method is not responsible for cryptographic verification. Passport's JWT strategy performs that verification before invoking validate().
-  async validate(payload: { sub: string; email: string }) {
+  async validate(payload: { sub: string; sid: string; email: string }) {
     return {
       userId: payload.sub,
+      sessionId: payload.sid,
       email: payload.email,
     };
   }

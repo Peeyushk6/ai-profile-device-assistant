@@ -1,10 +1,13 @@
-import { Controller, Get, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req, UseGuards, Post, Body } from '@nestjs/common';
+import { ApiBearerAuth } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from './auth.service';
+import { JwtGuard } from './jwt/jwt.guard';
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
+
   @Get('google')
   @UseGuards(AuthGuard('google'))
   googleLogin() {}
@@ -13,5 +16,24 @@ export class AuthController {
   @UseGuards(AuthGuard('google'))
   googleCallback(@Req() req) {
     return this.authService.validateGoogleUser(req.user);
+  }
+
+  @Get('me')
+  @ApiBearerAuth()
+  @UseGuards(JwtGuard)
+  getMe(@Req() req) {
+    return req.user;
+  }
+
+  @Post('refresh')
+  refresh(@Body() body: { refreshToken: string }) {
+    return this.authService.refreshSession(body.refreshToken);
+  }
+
+  @Post('logout')
+  @ApiBearerAuth()
+  @UseGuards(JwtGuard)
+  logout(@Req() req) {
+    return this.authService.logout(req.user.sessionId);
   }
 }

@@ -100,3 +100,6 @@ docker compose down -v Removes the volume and database data
 
 http://localhost:3000/auth/google/callback
 http://localhost:3000/auth/google
+
+npm run migration:generate -- src/database/migrations/CreateRefreshTokens
+docker exec -it ai-assistant-postgres psql -U app_user -d ai_assistant
