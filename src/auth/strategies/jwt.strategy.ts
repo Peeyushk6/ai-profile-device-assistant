@@ -5,6 +5,12 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+interface JwtPayload {
+  sub: string;
+  sid: string;
+  email: string;
+}
+
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
   constructor(configService: ConfigService) {
@@ -12,14 +18,13 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
       secretOrKey: readFileSync(
-        resolve(configService.get<string>('JWT_PUBLIC_KEY_PATH')),
+        resolve(configService.get<string>('JWT_PUBLIC_KEY_PATH')!),
       ),
       algorithms: ['RS256'],
     });
   }
 
-  //The validate() method is not responsible for cryptographic verification. Passport's JWT strategy performs that verification before invoking validate().
-  async validate(payload: { sub: string; sid: string; email: string }) {
+  async validate(payload: JwtPayload) {
     return {
       userId: payload.sub,
       sessionId: payload.sid,

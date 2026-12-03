@@ -3,6 +3,15 @@ import { ApiBearerAuth } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from './auth.service';
 import { JwtGuard } from './jwt/jwt.guard';
+import { Request } from 'express';
+
+interface AuthenticatedRequest extends Request {
+  user: {
+    userId: string;
+    sessionId: string;
+    email: string;
+  };
+}
 
 @Controller('auth')
 export class AuthController {
@@ -19,12 +28,10 @@ export class AuthController {
   }
 
   @Get('me')
-  @ApiBearerAuth()
   @UseGuards(JwtGuard)
-  getMe(@Req() req) {
-    return req.user;
+  async getMe(@Req() req: AuthenticatedRequest) {
+    return this.authService.getMe(req.user.userId);
   }
-
   @Post('refresh')
   refresh(@Body() body: { refreshToken: string }) {
     return this.authService.refreshSession(body.refreshToken);
