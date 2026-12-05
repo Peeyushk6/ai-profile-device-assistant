@@ -1,4 +1,7 @@
 services:
+  # -----------------------------------------
+  # PostgreSQL + pgvector
+  # -----------------------------------------
   postgres:
     image: pgvector/pgvector:pg16
     container_name: ai-assistant-postgres
@@ -17,5 +20,73 @@ services:
       timeout: 5s
       retries: 5
 
+  # -----------------------------------------
+  # Redis
+  # -----------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: ai-assistant-redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  # -----------------------------------------
+  # NestJS API
+  # -----------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: ai-assistant-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+
+      # Container-to-container communication
+      DB_HOST: postgres
+      DB_PORT: 5432
+
+      # Redis connection
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+
+      # JWT key locations inside container
+      JWT_PRIVATE_KEY_PATH: /app/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: /app/keys/public.pem
+
+      GOOGLE_CALLBACK_URL: http://localhost:3001/auth/google/callback
+
+    ports:
+      - '3001:3000'
+
+    volumes:
+      - ./keys:/app/keys:ro
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
 volumes:
   postgres_data:
+  redis_data:

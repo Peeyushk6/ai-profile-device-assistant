@@ -4,6 +4,8 @@ import { HealthModule } from './health/health.module';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
 import { ProfilesModule } from './profiles/profiles.module';
+import { DevicesModule } from './devices/devices.module';
+
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -30,6 +32,8 @@ import { ProfilesModule } from './profiles/profiles.module';
     AuthModule,
 
     ProfilesModule,
+
+    DevicesModule,
   ],
 })
 export class AppModule {}
