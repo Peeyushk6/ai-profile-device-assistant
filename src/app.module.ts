@@ -5,6 +5,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
 import { ProfilesModule } from './profiles/profiles.module';
 import { DevicesModule } from './devices/devices.module';
+import { AiModule } from './ai/ai.module';
 
 @Module({
   imports: [
@@ -34,6 +35,8 @@ import { DevicesModule } from './devices/devices.module';
     ProfilesModule,
 
     DevicesModule,
+
+    AiModule,
   ],
 })
 export class AppModule {}
