@@ -6,6 +6,7 @@ import { AuthModule } from './auth/auth.module';
 import { ProfilesModule } from './profiles/profiles.module';
 import { DevicesModule } from './devices/devices.module';
 import { AiModule } from './ai/ai.module';
+import { ResilienceModule } from './common/resilience/resilience.module';
 
 @Module({
   imports: [
@@ -29,14 +30,11 @@ import { AiModule } from './ai/ai.module';
     }),
 
     HealthModule,
-
     AuthModule,
-
     ProfilesModule,
-
     DevicesModule,
-
     AiModule,
+    ResilienceModule,
   ],
 })
 export class AppModule {}
