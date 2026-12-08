@@ -9,7 +9,14 @@ import { GroqAdapter } from './adapters/groq/groq.adapter';
 
 import { LlmProviderRegistry } from './registry/llm-provider.registry';
 
+import { ProfilesModule } from '../profiles/profiles.module';
+import { DevicesModule } from '../devices/devices.module';
+
+import { AccountToolsService } from './tools/account-tools.service';
+import { ToolRegistryService } from './tools/tool-registry.service';
+
 @Module({
+  imports: [ProfilesModule, DevicesModule],
   controllers: [AiController],
   providers: [
     AiService,
@@ -17,6 +24,8 @@ import { LlmProviderRegistry } from './registry/llm-provider.registry';
     GeminiAdapter,
     OpenAiAdapter,
     GroqAdapter,
+    AccountToolsService,
+    ToolRegistryService,
   ],
   exports: [AiService],
 })

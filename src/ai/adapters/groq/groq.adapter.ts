@@ -1,13 +1,30 @@
-import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
+import type {
+  ChatCompletion,
+  ChatCompletionMessageParam,
+  ChatCompletionTool,
+} from 'openai/resources/chat/completions';
 
+import { ToolCallingProvider } from '../../tools/interfaces/tool-calling-provider.interface';
+
+import {
+  AiConversationMessage,
+  AiToolDefinition,
+  AiToolResponse,
+} from '../../tools/interfaces/ai-tool.interface';
+import {
+  BadGatewayException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
-import type { ChatCompletion } from 'openai/resources/chat/completions';
-import { BACKEND_ASSISTANT_SYSTEM_PROMPT } from '../../prompts/backend-assistant.prompt';
 import { RetryExecutor } from '../../../common/resilience/retry/retry-executor.service';
 import { LlmProvider } from '../../interfaces/llm-provider.interface';
+import { ACCOUNT_ASSISTANT_SYSTEM_PROMPT } from '../../prompts/account-assistant.prompt';
+
 @Injectable()
-export class GroqAdapter implements LlmProvider {
+export class GroqAdapter implements LlmProvider, ToolCallingProvider {
   private readonly logger = new Logger(GroqAdapter.name);
 
   private readonly client: OpenAI;
@@ -44,7 +61,7 @@ export class GroqAdapter implements LlmProvider {
             messages: [
               {
                 role: 'system',
-                content: BACKEND_ASSISTANT_SYSTEM_PROMPT,
+                content: ACCOUNT_ASSISTANT_SYSTEM_PROMPT,
               },
               {
                 role: 'user',
@@ -89,5 +106,121 @@ export class GroqAdapter implements LlmProvider {
     }
 
     return undefined;
+  }
+
+  async generateWithTools(
+    messages: AiConversationMessage[],
+    tools: AiToolDefinition[],
+  ): Promise<AiToolResponse> {
+    const groqMessages: ChatCompletionMessageParam[] = messages.map(
+      (message) => {
+        switch (message.role) {
+          case 'system':
+            return {
+              role: 'system',
+              content: message.content ?? '',
+            };
+
+          case 'user':
+            return {
+              role: 'user',
+              content: message.content ?? '',
+            };
+
+          case 'assistant':
+            return {
+              role: 'assistant',
+              content: message.content,
+              ...(message.toolCalls?.length
+                ? {
+                    tool_calls: message.toolCalls.map((call) => ({
+                      id: call.id,
+                      type: 'function' as const,
+                      function: {
+                        name: call.name,
+                        arguments: call.arguments,
+                      },
+                    })),
+                  }
+                : {}),
+            };
+
+          case 'tool':
+            if (!message.toolCallId) {
+              throw new Error('Tool response is missing toolCallId');
+            }
+
+            return {
+              role: 'tool',
+              tool_call_id: message.toolCallId,
+              content: message.content ?? '',
+            };
+        }
+      },
+    );
+
+    const groqTools: ChatCompletionTool[] = tools.map((tool) => ({
+      type: 'function',
+      function: {
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.parameters,
+      },
+    }));
+
+    try {
+      const response = await this.retryExecutor.execute<ChatCompletion>(
+        () =>
+          this.client.chat.completions.create({
+            model: this.model,
+            messages: groqMessages,
+            tools: groqTools,
+            tool_choice: 'auto',
+            temperature: 0.2,
+          }),
+        (error) => this.isRetryableError(error),
+        this.timeoutMs,
+      );
+
+      const assistantMessage = response.choices[0]?.message;
+
+      if (!assistantMessage) {
+        throw new BadGatewayException(
+          'The AI provider returned an invalid response',
+        );
+      }
+
+      return {
+        content: assistantMessage.content,
+        toolCalls: (assistantMessage.tool_calls ?? [])
+          .filter((call) => call.type === 'function')
+          .map((call) => ({
+            id: call.id,
+            name: call.function.name,
+            arguments: call.function.arguments,
+          })),
+      };
+    } catch (error: unknown) {
+      if (error instanceof BadGatewayException) {
+        throw error;
+      }
+
+      const status = this.getProviderStatus(error);
+
+      this.logger.error(
+        `Groq tool-calling request failed. Upstream status: ${status ?? 'unknown'}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+
+      if (status === 429 || status === 503) {
+        throw new ServiceUnavailableException(
+          'The AI provider is temporarily unavailable or rate limited',
+        );
+      }
+
+      throw new BadGatewayException(
+        'The AI provider tool-calling request failed',
+      );
+    }
   }
 }

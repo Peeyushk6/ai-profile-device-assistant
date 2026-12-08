@@ -10,7 +10,6 @@ import { GoogleGenAI } from '@google/genai';
 
 import { LlmProvider } from '../../interfaces/llm-provider.interface';
 import { RetryExecutor } from '../../../common/resilience/retry/retry-executor.service';
-import { BACKEND_ASSISTANT_SYSTEM_PROMPT } from '../../prompts/backend-assistant.prompt';
 
 @Injectable()
 export class GeminiAdapter implements LlmProvider {
