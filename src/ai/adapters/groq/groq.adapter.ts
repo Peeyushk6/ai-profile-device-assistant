@@ -1,16 +1,18 @@
-import type {
-  ChatCompletion,
-  ChatCompletionMessageParam,
-  ChatCompletionTool,
-} from 'openai/resources/chat/completions';
+import Groq, {
+  APIConnectionError,
+  APIConnectionTimeoutError,
+  APIError,
+} from 'groq-sdk';
 
 import {
+  AiToolCallOptions,
   AiTrace,
   ToolCallingProvider,
 } from '../../tools/interfaces/tool-calling-provider.interface';
 
 import {
   AiConversationMessage,
+  AiFinishReason,
   AiToolDefinition,
   AiToolResponse,
 } from '../../tools/interfaces/ai-tool.interface';
@@ -21,7 +23,6 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import OpenAI from 'openai';
 import { RetryExecutor } from '../../../common/resilience/retry/retry-executor.service';
 import { LlmProvider } from '../../interfaces/llm-provider.interface';
 import { ACCOUNT_ASSISTANT_SYSTEM_PROMPT } from '../../prompts/account-assistant.prompt';
@@ -32,6 +33,25 @@ import {
   preview,
   startTimer,
 } from '../../debug/ai-debug';
+
+type ChatCompletion = Groq.Chat.ChatCompletion;
+type ChatCompletionMessageParam = Groq.Chat.ChatCompletionMessageParam;
+type ChatCompletionTool = Groq.Chat.ChatCompletionTool;
+
+// Maps Groq's finish_reason to our provider-independent value.
+// 'function_call' is deprecated and not used by our tool definitions, so it is 'unknown'.
+const mapFinishReason = (reason: string | null | undefined): AiFinishReason => {
+  switch (reason) {
+    case 'stop':
+    case 'tool_calls':
+    case 'length':
+    case 'content_filter':
+      return reason;
+
+    default:
+      return 'unknown';
+  }
+};
 
 // Shows what is actually sent to Groq for one message, without the full system prompt.
 const describeWireMessage = (message: ChatCompletionMessageParam): string => {
@@ -101,7 +121,7 @@ const formatWireMessageFull = (
 export class GroqAdapter implements LlmProvider, ToolCallingProvider {
   private readonly logger = new Logger(GroqAdapter.name);
 
-  private readonly client: OpenAI;
+  private readonly client: Groq;
   private readonly model: string;
   private readonly timeoutMs: number;
 
@@ -115,20 +135,21 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
 
     this.timeoutMs = Number(this.configService.get('GROQ_TIMEOUT_MS', '30000'));
 
-    this.client = new OpenAI({
+    this.client = new Groq({
       apiKey,
-      baseURL: 'https://api.groq.com/openai/v1',
       timeout: this.timeoutMs,
 
       // RetryExecutor owns retries for this application.
-      // Disable OpenAI SDK retries to avoid nested retry behaviour.
+      // Disable Groq SDK retries to avoid nested retry behaviour.
       maxRetries: 0,
     });
   }
 
   async generateResponse(prompt: string): Promise<string> {
+    let response: ChatCompletion;
+
     try {
-      const response = await this.retryExecutor.execute<ChatCompletion>(
+      response = await this.retryExecutor.execute<ChatCompletion>(
         () =>
           this.client.chat.completions.create({
             model: this.model,
@@ -147,46 +168,106 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
         (error) => this.isRetryableError(error),
         this.timeoutMs,
       );
-
-      const content = response.choices[0]?.message?.content;
-
-      if (typeof content !== 'string' || !content.trim()) {
-        throw new BadGatewayException(
-          'The AI provider returned an empty response',
-        );
-      }
-
-      return content;
     } catch (error: unknown) {
-      // Keep your existing error-handling implementation here.
-      throw error;
+      throw this.mapProviderError(error);
     }
+
+    const choice = response.choices?.[0];
+
+    if (choice && this.isIncompleteFinish(choice.finish_reason)) {
+      throw new BadGatewayException(
+        'The AI provider returned an incomplete response',
+      );
+    }
+
+    const content = choice?.message?.content;
+
+    if (typeof content !== 'string' || !content.trim()) {
+      throw new BadGatewayException(
+        'The AI provider returned an empty response',
+      );
+    }
+
+    return content;
+  }
+
+  private isIncompleteFinish(reason: string | null | undefined): boolean {
+    const mapped = mapFinishReason(reason);
+
+    return mapped === 'length' || mapped === 'content_filter';
   }
 
   private isRetryableError(error: unknown): boolean {
-    const status = this.getProviderStatus(error);
+    // A timeout already consumed the attempt timeout, so retrying cannot fit in the deadline.
+    if (error instanceof APIConnectionTimeoutError) {
+      return false;
+    }
+
+    // Network failures (DNS, reset, refused) are transient.
+    if (error instanceof APIConnectionError) {
+      return true;
+    }
 
     // Do not blindly retry 429: it can mean exhausted quota.
+    const status = this.getProviderStatus(error);
+
     return [500, 502, 503].includes(status ?? 0);
   }
 
   private getProviderStatus(error: unknown): number | undefined {
-    if (typeof error === 'object' && error !== null && 'status' in error) {
-      const status = (error as { status?: unknown }).status;
-
-      if (typeof status === 'number') {
-        return status;
-      }
+    if (error instanceof APIError && typeof error.status === 'number') {
+      return error.status;
     }
 
     return undefined;
+  }
+
+  // One place for upstream error mapping, so generateResponse and generateWithTools behave the same.
+  private mapProviderError(error: unknown): Error {
+    if (
+      error instanceof BadGatewayException ||
+      error instanceof ServiceUnavailableException
+    ) {
+      return error;
+    }
+
+    const status = this.getProviderStatus(error);
+
+    this.logger.error(
+      `Groq request failed. Upstream status: ${status ?? 'network/timeout'}`,
+      error instanceof Error ? error.stack : undefined,
+    );
+
+    if (status === 429) {
+      // Retry-After is logged for diagnosis only. RetryExecutor does not honour it.
+      const retryAfter =
+        error instanceof APIError ? error.headers?.get('retry-after') : null;
+
+      this.logger.warn(
+        `Groq rate limit hit. Retry-After: ${retryAfter ?? 'not sent'}`,
+      );
+    }
+
+    if (
+      status === 429 ||
+      status === 503 ||
+      error instanceof APIConnectionError
+    ) {
+      return new ServiceUnavailableException(
+        'The AI provider is temporarily unavailable or rate limited',
+      );
+    }
+
+    return new BadGatewayException('The AI provider request failed');
   }
 
   async generateWithTools(
     messages: AiConversationMessage[],
     tools: AiToolDefinition[],
     trace?: AiTrace,
+    options?: AiToolCallOptions,
   ): Promise<AiToolResponse> {
+    const toolChoice = options?.toolChoice ?? 'auto';
     const iterationTitle = `ROUND ${trace?.iteration ?? '?'}`;
 
     const groqMessages: ChatCompletionMessageParam[] = messages.map(
@@ -253,7 +334,7 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       `${iterationTitle} → GROQ  ${this.model}`,
       [
         `tools offered: ${tools.map((tool) => tool.name).join(', ')}`,
-        `tool_choice: auto · temperature: 0.2`,
+        `tool_choice: ${toolChoice} · temperature: 0.2`,
         `messages sent (${groqMessages.length}):`,
         ...groqMessages.map(
           (message, index) => `${index + 1}. ${describeWireMessage(message)}`,
@@ -265,7 +346,7 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       model: this.model,
       messages: groqMessages,
       tools: groqTools,
-      tool_choice: 'auto' as const,
+      tool_choice: toolChoice,
       temperature: 0.2,
     };
 
@@ -273,7 +354,7 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       trace?.requestId,
       `${iterationTitle} → GROQ  FULL MESSAGES SENT`,
       [
-        `model: ${this.model} · tool_choice: auto · temperature: 0.2`,
+        `model: ${this.model} · tool_choice: ${toolChoice} · temperature: 0.2`,
         `tools: ${tools.map((tool) => tool.name).join(', ') || '(none)'}`,
         ...groqMessages.flatMap((message, index) =>
           formatWireMessageFull(message, index),
@@ -288,11 +369,28 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
         this.timeoutMs,
       );
 
-      const assistantMessage = response.choices[0]?.message;
+      const choice = response.choices?.[0];
+      const assistantMessage = choice?.message;
 
-      if (!assistantMessage) {
+      if (!choice || !assistantMessage) {
+        this.logger.error('Groq response has no choices[0].message');
+
         throw new BadGatewayException(
           'The AI provider returned an invalid response',
+        );
+      }
+
+      const invalidToolCall = (assistantMessage.tool_calls ?? []).find(
+        (call) => !call.id || !call.function?.name,
+      );
+
+      if (invalidToolCall) {
+        this.logger.error(
+          'Groq response contained a tool call without id or name',
+        );
+
+        throw new BadGatewayException(
+          'The AI provider returned an invalid tool call',
         );
       }
 
@@ -300,7 +398,7 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
         trace?.requestId,
         `${iterationTitle} ← GROQ  FULL RESPONSE`,
         [
-          `finish: ${response.choices[0]?.finish_reason ?? 'unknown'}`,
+          `finish: ${choice.finish_reason ?? 'unknown'}`,
           '[content]',
           ...indent(
             assistantMessage.content ?? '(none: model requested tools)',
@@ -327,7 +425,7 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       aiLog(
         this.logger,
         trace?.requestId,
-        `${iterationTitle} ← GROQ  finish=${response.choices[0]?.finish_reason ?? 'unknown'} · ${elapsedMs(startedAt)}ms`,
+        `${iterationTitle} ← GROQ  finish=${choice.finish_reason ?? 'unknown'} · ${elapsedMs(startedAt)}ms`,
         [
           `response id: ${response.id}`,
           `tokens in/out: ${response.usage?.prompt_tokens ?? '?'}/${response.usage?.completion_tokens ?? '?'}`,
@@ -338,28 +436,10 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       return {
         content: assistantMessage.content,
         toolCalls,
+        finishReason: mapFinishReason(choice.finish_reason),
       };
     } catch (error: unknown) {
-      if (error instanceof BadGatewayException) {
-        throw error;
-      }
-
-      const status = this.getProviderStatus(error);
-
-      this.logger.error(
-        `Groq tool-calling request failed. Upstream status: ${status ?? 'unknown'}`,
-        error instanceof Error ? error.stack : undefined,
-      );
-
-      if (status === 429 || status === 503) {
-        throw new ServiceUnavailableException(
-          'The AI provider is temporarily unavailable or rate limited',
-        );
-      }
-
-      throw new BadGatewayException(
-        'The AI provider tool-calling request failed',
-      );
+      throw this.mapProviderError(error);
     }
   }
 }

@@ -29,7 +29,13 @@ import {
   AiChatResponse,
 } from './interfaces/ai-chat-response.interface';
 
+// Rounds in which the model may request tools.
 const MAX_TOOL_ROUNDS = 5;
+// One extra call after the last tool round, with tools disabled, so the model can answer.
+const MAX_LLM_CALLS = MAX_TOOL_ROUNDS + 1;
+// Budget for the whole agent loop: LLM calls, retries, and tool execution.
+// Checked between LLM calls. A single in-flight call is still bounded by RetryExecutor.
+const AGENT_DEADLINE_MS = 60_000;
 
 const errorName = (error: unknown): string =>
   error instanceof Error ? error.name : 'UnknownError';
@@ -101,20 +107,36 @@ export class AiService {
       ]);
 
     log('AGENT LOOP start', [
-      `max rounds: ${MAX_TOOL_ROUNDS}`,
+      `max tool rounds: ${MAX_TOOL_ROUNDS} · max LLM calls: ${MAX_LLM_CALLS}`,
+      `agent deadline: ${AGENT_DEADLINE_MS}ms`,
       `tools offered to model: ${tools.map((tool) => tool.name).join(', ')}`,
       'history: system prompt + user message',
     ]);
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-      const iteration = round + 1;
+    for (let llmCall = 1; llmCall <= MAX_LLM_CALLS; llmCall++) {
+      const iteration = llmCall;
+      const toolsAllowed = llmCall <= MAX_TOOL_ROUNDS;
       let result: AiToolResponse;
 
+      if (elapsedMs(startedAt) >= AGENT_DEADLINE_MS) {
+        log(`ROUND ${iteration} ✗ AGENT DEADLINE EXCEEDED`, [
+          `elapsed: ${elapsedMs(startedAt)}ms`,
+        ]);
+        finish(iteration - 1, 'failure', 'agent_deadline_exceeded');
+
+        throw new BadGatewayException(
+          'The AI assistant exceeded its time budget',
+        );
+      }
+
       try {
-        result = await toolProvider.generateWithTools(messages, tools, {
-          requestId,
-          iteration,
-        });
+        result = await toolProvider.generateWithTools(
+          messages,
+          tools,
+          { requestId, iteration },
+          // The last call forbids tools so the model must produce a final answer.
+          { toolChoice: toolsAllowed ? 'auto' : 'none' },
+        );
       } catch (error: unknown) {
         log(`ROUND ${iteration} ✗ LLM request failed`, [
           `reason: ${errorName(error)}`,
@@ -122,6 +144,22 @@ export class AiService {
         finish(iteration, 'failure', 'llm_request_failed');
 
         throw error;
+      }
+
+      // A cut-off or filtered response is never executed or returned as success.
+      if (
+        result.finishReason === 'length' ||
+        result.finishReason === 'content_filter'
+      ) {
+        log(`ROUND ${iteration} ✗ INCOMPLETE RESPONSE`, [
+          `finish: ${result.finishReason}`,
+          `tool calls ignored: ${result.toolCalls.length}`,
+        ]);
+        finish(iteration, 'failure', 'incomplete_response');
+
+        throw new BadGatewayException(
+          'The AI provider returned an incomplete response',
+        );
       }
 
       // The model has returned its final answer.
@@ -151,6 +189,18 @@ export class AiService {
             toolsFailed: [...toolsFailed],
           },
         };
+      }
+
+      // Tools were disabled for this call, so any tool call is rejected and never executed.
+      if (!toolsAllowed) {
+        log(`ROUND ${iteration} ✗ TOOL CALL AFTER TOOLS DISABLED`, [
+          `tool calls ignored: ${result.toolCalls.length}`,
+        ]);
+        finish(iteration, 'failure', 'tool_call_after_final_round');
+
+        throw new BadGatewayException(
+          'The AI assistant exceeded the maximum tool execution rounds',
+        );
       }
 
       log(
@@ -240,11 +290,11 @@ export class AiService {
         `history now: ${messages.length} messages`,
         iteration < MAX_TOOL_ROUNDS
           ? `next: sent back to GROQ in ROUND ${iteration + 1}`
-          : '⚠ round limit reached: these results are NOT sent to GROQ',
+          : `next: sent back to GROQ in ROUND ${iteration + 1} with tools DISABLED (final answer only)`,
       ]);
     }
 
-    finish(MAX_TOOL_ROUNDS, 'failure', 'max_rounds_reached');
+    finish(MAX_LLM_CALLS, 'failure', 'max_rounds_reached');
 
     throw new BadGatewayException(
       'The AI assistant exceeded the maximum tool execution rounds',
