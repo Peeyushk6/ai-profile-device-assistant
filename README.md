@@ -86,6 +86,7 @@ Command Effect
 docker compose stop Stops containers; data remains
 docker compose start Starts stopped containers
 docker compose down Removes containers and network; data volume remains
+docker compose up --build - build image
 docker compose up -d Starts or recreates services
 docker compose down -v Removes the volume and database data
 

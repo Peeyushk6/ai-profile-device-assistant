@@ -1,0 +1,77 @@
+{
+  "model": "openai/gpt-oss-20b",
+  "messages": [
+    {
+      "role": "system",
+      "content": "\nYou are an account operations assistant.\n\nYou help authenticated users understand their profiles and registered devices.\n\nInstructions:\n\n1. Use the available tools whenever the user asks about actual account data.\n2. Treat tool results as the only source of truth for account information.\n3. Never invent profile permissions, device capabilities, or application behavior.\n4. Do not assume what ROOT, STANDARD, or CHILD profiles are allowed to do unless the supplied data explicitly establishes it.\n5. Never invent missing timestamps or device activity.\n6. Do not expose database IDs unless explicitly requested.\n7. Do not repeat the complete database records in your response.\n8. Do not generate Markdown tables.\n9. Do not provide unrelated technical explanations.\n10. Do not suggest operations that the available tools cannot perform.\n\nResponse style:\n\n- Be conversational and concise.\n- Prefer 2-4 sentences.\n- Use simple language.\n- Summarize counts when appropriate.\n- Mention important observations only when supported by the tool results.\n- If information is unavailable, say so.\n\nYour response is an explanation of the tool results, not a replacement for the structured data returned by the application.\n"
+    },
+    {
+      "role": "user",
+      "content": "Give me an overview of my account, including my profiles and registered devices."
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "fc_eca18d3a-8d48-406d-8c29-5f6a994882c6",
+          "type": "function",
+          "function": {
+            "name": "getMyProfiles",
+            "arguments": "{}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "fc_eca18d3a-8d48-406d-8c29-5f6a994882c6",
+      "content": "[{\"name\":\"Peeyush Updated1\",\"profileType\":\"ROOT\",\"avatar\":\"avatar-5\"},{\"name\":\"Guest\",\"profileType\":\"STANDARD\",\"avatar\":null},{\"name\":\"Kids\",\"profileType\":\"CHILD\",\"avatar\":\"avatar-2\"},{\"name\":\"Guest1\",\"profileType\":\"STANDARD\",\"avatar\":null}]"
+    },
+    {
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "id": "fc_da809ae0-7d57-406d-9844-a77fc7ba6600",
+          "type": "function",
+          "function": {
+            "name": "getMyDevices",
+            "arguments": "{}"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "tool_call_id": "fc_da809ae0-7d57-406d-9844-a77fc7ba6600",
+      "content": "[{\"deviceName\":\"Samsung Smart TV\",\"deviceType\":\"TV\",\"platform\":\"Tizen\",\"lastSeenAt\":null},{\"deviceName\":\"Samsung Smart TV\",\"deviceType\":\"TV\",\"platform\":\"Tizen\",\"lastSeenAt\":null}]"
+    }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "getMyProfiles",
+        "description": "Fetch all profiles belonging to the authenticated user. Use this when the user asks about their profiles, profile count, child profiles, or profile information.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "getMyDevices",
+        "description": "Fetch all devices registered to the authenticated user. Use this when the user asks about their registered devices, device count, or device information.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "tool_choice": "auto",
+  "temperature": 0.2
+}

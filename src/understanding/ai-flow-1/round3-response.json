@@ -1,0 +1,40 @@
+{
+  "id": "chatcmpl-94cb459b-e9b6-4130-83ea-6aa23e1a1514",
+  "object": "chat.completion",
+  "created": 1796888088,
+  "model": "openai/gpt-oss-20b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "You have four profiles on your account: one ROOT profile called “Peeyush Updated1”, two STANDARD profiles named “Guest” and “Guest1”, and one CHILD profile called “Kids”.  \n\nThere are two registered devices, both Samsung Smart TVs running Tizen. The last‑seen timestamps aren’t available for either device.",
+        "reasoning": "We need to respond with overview: profiles and devices. We have 4 profiles: Peeyush Updated1 (ROOT), Guest (STANDARD), Kids (CHILD), Guest1 (STANDARD). Devices: two Samsung Smart TV entries, both same. lastSeenAt null. We should mention counts. No markdown. Just conversational."
+      },
+      "logprobs": null,
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {
+    "queue_time": 0.15668545,
+    "prompt_tokens": 590,
+    "prompt_time": 0.022800717,
+    "completion_tokens": 142,
+    "completion_time": 0.198958505,
+    "total_tokens": 732,
+    "total_time": 0.221759222,
+    "prompt_tokens_details": {
+      "cached_tokens": 256
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 67
+    }
+  },
+  "usage_breakdown": null,
+  "system_fingerprint": "fp_75c733514d",
+  "x_groq": {
+    "id": "req_01m9fe0kh2egg8czpze01xqn2q",
+    "seed": 1195304895
+  },
+  "service_tier": "on_demand"
+}

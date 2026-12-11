@@ -4,7 +4,10 @@ import type {
   ChatCompletionTool,
 } from 'openai/resources/chat/completions';
 
-import { ToolCallingProvider } from '../../tools/interfaces/tool-calling-provider.interface';
+import {
+  AiTrace,
+  ToolCallingProvider,
+} from '../../tools/interfaces/tool-calling-provider.interface';
 
 import {
   AiConversationMessage,
@@ -22,6 +25,77 @@ import OpenAI from 'openai';
 import { RetryExecutor } from '../../../common/resilience/retry/retry-executor.service';
 import { LlmProvider } from '../../interfaces/llm-provider.interface';
 import { ACCOUNT_ASSISTANT_SYSTEM_PROMPT } from '../../prompts/account-assistant.prompt';
+import {
+  aiLog,
+  printPayload,
+  elapsedMs,
+  preview,
+  startTimer,
+} from '../../debug/ai-debug';
+
+// Shows what is actually sent to Groq for one message, without the full system prompt.
+const describeWireMessage = (message: ChatCompletionMessageParam): string => {
+  const text = typeof message.content === 'string' ? message.content : '';
+
+  switch (message.role) {
+    case 'system':
+      return `system     ${text.length} chars (prompt, not shown)`;
+
+    case 'user':
+      return `user       ${preview(text)}`;
+
+    case 'assistant': {
+      const calls = (message.tool_calls ?? []).map((call) =>
+        call.type === 'function'
+          ? `${call.function.name}(${call.id})`
+          : call.type,
+      );
+
+      return calls.length
+        ? `assistant  tool_calls: ${calls.join(', ')}`
+        : `assistant  ${preview(text)}`;
+    }
+
+    case 'tool':
+      return `tool       ${message.tool_call_id} → ${text.length} chars`;
+  }
+};
+
+const indent = (text: string): string[] =>
+  text.split('\n').map((line) => `    ${line}`);
+
+// Full text of one wire message, for the FULL MESSAGES SENT block.
+const formatWireMessageFull = (
+  message: ChatCompletionMessageParam,
+  index: number,
+): string[] => {
+  const header = `[${index + 1}] ${message.role}`;
+
+  switch (message.role) {
+    case 'tool':
+      return [
+        `${header} for ${message.tool_call_id}`,
+        ...indent(String(message.content ?? '')),
+      ];
+
+    case 'assistant':
+      return [
+        header,
+        ...(message.content ? indent(String(message.content)) : []),
+        ...(message.tool_calls ?? []).flatMap((call) =>
+          call.type === 'function'
+            ? [
+                `  [tool_call] ${call.function.name}(${call.id})`,
+                ...indent(`arguments: ${call.function.arguments}`),
+              ]
+            : [],
+        ),
+      ];
+
+    default:
+      return [header, ...indent(String(message.content ?? ''))];
+  }
+};
 
 @Injectable()
 export class GroqAdapter implements LlmProvider, ToolCallingProvider {
@@ -111,7 +185,10 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
   async generateWithTools(
     messages: AiConversationMessage[],
     tools: AiToolDefinition[],
+    trace?: AiTrace,
   ): Promise<AiToolResponse> {
+    const iterationTitle = `ROUND ${trace?.iteration ?? '?'}`;
+
     const groqMessages: ChatCompletionMessageParam[] = messages.map(
       (message) => {
         switch (message.role) {
@@ -168,16 +245,45 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
       },
     }));
 
+    const startedAt = startTimer();
+
+    aiLog(
+      this.logger,
+      trace?.requestId,
+      `${iterationTitle} → GROQ  ${this.model}`,
+      [
+        `tools offered: ${tools.map((tool) => tool.name).join(', ')}`,
+        `tool_choice: auto · temperature: 0.2`,
+        `messages sent (${groqMessages.length}):`,
+        ...groqMessages.map(
+          (message, index) => `${index + 1}. ${describeWireMessage(message)}`,
+        ),
+      ],
+    );
+
+    const requestBody = {
+      model: this.model,
+      messages: groqMessages,
+      tools: groqTools,
+      tool_choice: 'auto' as const,
+      temperature: 0.2,
+    };
+
+    printPayload(
+      trace?.requestId,
+      `${iterationTitle} → GROQ  FULL MESSAGES SENT`,
+      [
+        `model: ${this.model} · tool_choice: auto · temperature: 0.2`,
+        `tools: ${tools.map((tool) => tool.name).join(', ') || '(none)'}`,
+        ...groqMessages.flatMap((message, index) =>
+          formatWireMessageFull(message, index),
+        ),
+      ],
+    );
+
     try {
       const response = await this.retryExecutor.execute<ChatCompletion>(
-        () =>
-          this.client.chat.completions.create({
-            model: this.model,
-            messages: groqMessages,
-            tools: groqTools,
-            tool_choice: 'auto',
-            temperature: 0.2,
-          }),
+        () => this.client.chat.completions.create(requestBody),
         (error) => this.isRetryableError(error),
         this.timeoutMs,
       );
@@ -190,15 +296,48 @@ export class GroqAdapter implements LlmProvider, ToolCallingProvider {
         );
       }
 
+      printPayload(
+        trace?.requestId,
+        `${iterationTitle} ← GROQ  FULL RESPONSE`,
+        [
+          `finish: ${response.choices[0]?.finish_reason ?? 'unknown'}`,
+          '[content]',
+          ...indent(
+            assistantMessage.content ?? '(none: model requested tools)',
+          ),
+          ...(assistantMessage.tool_calls ?? []).flatMap((call) =>
+            call.type === 'function'
+              ? [
+                  `[tool_call] ${call.function.name}(${call.id})`,
+                  ...indent(`arguments: ${call.function.arguments}`),
+                ]
+              : [],
+          ),
+        ],
+      );
+
+      const toolCalls = (assistantMessage.tool_calls ?? [])
+        .filter((call) => call.type === 'function')
+        .map((call) => ({
+          id: call.id,
+          name: call.function.name,
+          arguments: call.function.arguments,
+        }));
+
+      aiLog(
+        this.logger,
+        trace?.requestId,
+        `${iterationTitle} ← GROQ  finish=${response.choices[0]?.finish_reason ?? 'unknown'} · ${elapsedMs(startedAt)}ms`,
+        [
+          `response id: ${response.id}`,
+          `tokens in/out: ${response.usage?.prompt_tokens ?? '?'}/${response.usage?.completion_tokens ?? '?'}`,
+          `raw tool calls: ${toolCalls.length} · text: ${preview(assistantMessage.content)}`,
+        ],
+      );
+
       return {
         content: assistantMessage.content,
-        toolCalls: (assistantMessage.tool_calls ?? [])
-          .filter((call) => call.type === 'function')
-          .map((call) => ({
-            id: call.id,
-            name: call.function.name,
-            arguments: call.function.arguments,
-          })),
+        toolCalls,
       };
     } catch (error: unknown) {
       if (error instanceof BadGatewayException) {

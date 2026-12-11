@@ -1,0 +1,49 @@
+{
+  "id": "chatcmpl-5133f50a-5dc7-4a0b-964c-8fd5247ca615",
+  "object": "chat.completion",
+  "created": 1796887492,
+  "model": "openai/gpt-oss-20b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "reasoning": "We need to provide overview of account: profiles and registered devices. We have profiles. Need devices. Use getMyDevices.",
+        "tool_calls": [
+          {
+            "id": "fc_11408f24-63a2-49cc-9e0b-fa799897acdf",
+            "type": "function",
+            "function": {
+              "name": "getMyDevices",
+              "arguments": "{}"
+            }
+          }
+        ]
+      },
+      "logprobs": null,
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "queue_time": 0.285449058,
+    "prompt_tokens": 520,
+    "prompt_time": 0.000080418,
+    "completion_tokens": 46,
+    "completion_time": 0.048803606,
+    "total_tokens": 566,
+    "total_time": 0.048884024,
+    "prompt_tokens_details": {
+      "cached_tokens": 512
+    },
+    "completion_tokens_details": {
+      "reasoning_tokens": 26
+    }
+  },
+  "usage_breakdown": null,
+  "system_fingerprint": "fp_8d13edce1d",
+  "x_groq": {
+    "id": "req_01m9fdedj6e9xr20wgvsqa0b2c",
+    "seed": 1594858887
+  },
+  "service_tier": "on_demand"
+}
